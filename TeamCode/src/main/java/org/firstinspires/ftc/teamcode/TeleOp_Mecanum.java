@@ -76,7 +76,7 @@ public class TeleOp_Mecanum extends LinearOpMode {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         }
 
-        // 1. Hardware Mapping
+        // 1. Hardware Mapping (No movement commands sent)
         leftFrontDrive   = hardwareMap.get(DcMotorEx.class, "left_front_drive");
         rightFrontDrive  = hardwareMap.get(DcMotorEx.class, "right_front_drive");
         leftBackDrive    = hardwareMap.get(DcMotorEx.class, "left_back_drive");
@@ -91,25 +91,22 @@ public class TeleOp_Mecanum extends LinearOpMode {
         try { rampServoRight = hardwareMap.get(Servo.class, "ramp_servo_right"); } catch (Exception ignored) {}
         try { gateServo      = hardwareMap.get(Servo.class, "gate_servo"); }       catch (Exception ignored) {}
 
-        // 2. Motor & Servo Directions
+        // 2. Motor & Servo Directions (Software-only, no movement)
         leftFrontDrive.setDirection(DcMotorSimple.Direction.REVERSE);
         leftBackDrive.setDirection(DcMotorSimple.Direction.REVERSE);
         rightFrontDrive.setDirection(DcMotorSimple.Direction.FORWARD);
         rightBackDrive.setDirection(DcMotorSimple.Direction.FORWARD);
 
-        // Dual Intake Motors (Mounted on opposite sides of center tower)
         if (intakeMotorLeft != null)  intakeMotorLeft.setDirection(DcMotorSimple.Direction.FORWARD);
         if (intakeMotorRight != null) intakeMotorRight.setDirection(DcMotorSimple.Direction.REVERSE);
 
-        // Dual Vertical Flywheel Motors (Opposing sides -> one FORWARD, one REVERSE so both launch outward)
         if (shooterMotorTop != null)    shooterMotorTop.setDirection(DcMotorSimple.Direction.FORWARD);
         if (shooterMotorBottom != null) shooterMotorBottom.setDirection(DcMotorSimple.Direction.REVERSE);
 
-        // Dual Flower Ramp Servos (Mirrored left/right belt drives)
         if (rampServoLeft != null)  rampServoLeft.setDirection(Servo.Direction.REVERSE);
         if (rampServoRight != null) rampServoRight.setDirection(Servo.Direction.FORWARD);
 
-        // 3. Configure Run Modes & ZeroPowerBehavior
+        // 3. Configure Run Modes & ZeroPowerBehavior (No movement)
         DcMotorEx[] driveMotors = {leftFrontDrive, rightFrontDrive, leftBackDrive, rightBackDrive};
         for (DcMotorEx motor : driveMotors) {
             motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
@@ -125,7 +122,6 @@ public class TeleOp_Mecanum extends LinearOpMode {
             intakeMotorRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         }
 
-        // Shooter uses RUN_USING_ENCODER for closed-loop velocity PID
         if (shooterMotorTop != null) {
             shooterMotorTop.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
             shooterMotorTop.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
@@ -147,31 +143,32 @@ public class TeleOp_Mecanum extends LinearOpMode {
             odometry = new TwoWheelOdometry(leftFrontDrive, rightFrontDrive, imu);
         } catch (Exception ignored) {}
 
-        // 4. Initial Servo States & Force PWM Holding Torque Enabled on Gate Servo
         liveShooterTargetTps = SHOOTER_DEFAULT_TPS;
-        setRampPosition(RAMP_RAISED_POS);
+
+        // Init loop: TELEMETRY ONLY — ZERO motor or servo commands
+        while (!isStarted() && !isStopRequested()) {
+            if (gamepad1.back && !p1BackPrevious) {
+                singleDriverMode = !singleDriverMode;
+            }
+            p1BackPrevious = gamepad1.back;
+
+            telemetry.addData("Status", "TeleOp Ready (No actuators powered during Init)");
+            telemetry.addData("Driver Mode (P1 Back)", singleDriverMode ? "1-DRIVER (P1 does all)" : "2-DRIVER (P1 + P2)");
+            telemetry.addData("P1 Drive", "L-Stick Drive | R-Stick Turn | X Slow (2-Driver) | Start Reset Odo");
+            telemetry.addData("Operator Controls", "X Shoot (Gate+Intake) | RB Rev | DPad L/R RPM | LT/LB Intake | Y Gate | B/DPad U/D Ramp");
+            telemetry.update();
+        }
+
+        if (isStopRequested()) return;
+
+        // Enable servo PWM holding torque ONLY AFTER Play is pressed
         if (gateServo != null) {
             if (gateServo instanceof PwmControl) {
                 ((PwmControl) gateServo).setPwmEnable();
             }
             gateServo.setPosition(GATE_CLOSED_POS);
         }
-
-        // Allow toggling 1-Driver / 2-Driver Mode right from Init while holding ramp stowed
-        while (!isStarted() && !isStopRequested()) {
-            setRampPosition(RAMP_RAISED_POS); // Continuously hold ramp stowed at 0.625 during Init
-
-            if (gamepad1.back && !p1BackPrevious) {
-                singleDriverMode = !singleDriverMode;
-            }
-            p1BackPrevious = gamepad1.back;
-
-            telemetry.addData("Status", "TeleOp Ready (Ramp Stowed at %.3f)", RAMP_RAISED_POS);
-            telemetry.addData("Driver Mode (P1 Back)", singleDriverMode ? "1-DRIVER (P1 does all)" : "2-DRIVER (P1 + P2)");
-            telemetry.addData("P1 Drive", "L-Stick Drive | R-Stick Turn | X Slow (2-Driver) | Start Reset Odo");
-            telemetry.addData("Operator Controls", "X Shoot (Gate+Intake) | RB Rev | DPad L/R RPM | LT/LB Intake | Y Gate | B/DPad U/D Ramp");
-            telemetry.update();
-        }
+        setRampPosition(RAMP_RAISED_POS);
 
         while (opModeIsActive()) {
 
@@ -237,7 +234,6 @@ public class TeleOp_Mecanum extends LinearOpMode {
             if (operator.dpad_left && !dpadLeftPrevious) {
                 liveShooterTargetTps = Math.max(liveShooterTargetTps - SHOOTER_STEP_TPS, SHOOTER_MIN_TPS);
             }
-            // Reset RPM: Back in 2-Driver mode, Left Stick Click (L3) in 1-Driver mode
             boolean resetRpmPressed = singleDriverMode ? operator.left_stick_button : operator.back;
             if (resetRpmPressed) {
                 liveShooterTargetTps = SHOOTER_DEFAULT_TPS;
@@ -271,7 +267,6 @@ public class TeleOp_Mecanum extends LinearOpMode {
                 activeGateOpen = true;
                 intakePower = INTAKE_IN_POWER;
             } else {
-                // Manual Intake ONLY (Hold Left Trigger = IN, Hold Left Bumper = OUT) — does not move ramp
                 if (operator.left_trigger > 0.1) {
                     intakePower = INTAKE_IN_POWER;
                 } else if (operator.left_bumper) {
